@@ -6,7 +6,6 @@ import { COLORWAYS, type BeltView, type Side } from "@/lib/colorways";
 import { BeltControls } from "./BeltControls";
 import { BeltStage, type BeltStageHandle } from "./BeltStage";
 import { ColorwayPicker } from "./ColorwayPicker";
-import { FlashPop, type FlashPopHandle } from "./FlashPop";
 import { Signup } from "./Signup";
 
 export function PreLaunch() {
@@ -14,7 +13,6 @@ export function PreLaunch() {
   const [side, setSide] = useState<Side>("a");
   const [view, setView] = useState<BeltView>("closed");
   const busy = useRef(false);
-  const pop = useRef<FlashPopHandle>(null);
   const stage = useRef<BeltStageHandle>(null);
 
   const cw = COLORWAYS[ci];
@@ -28,7 +26,6 @@ export function PreLaunch() {
   }, []);
 
   function flash() {
-    pop.current?.trigger();
     stage.current?.flash();
   }
 
@@ -70,10 +67,8 @@ export function PreLaunch() {
             @KWLSTUDIO
           </a>
           <Link href="/contact">CONTACT</Link>
-          <a href="mailto:contact@kwlstudio.shop">CONTACT@KWLSTUDIO.SHOP</a>
         </footer>
       </main>
-      <FlashPop ref={pop} />
     </>
   );
 }
