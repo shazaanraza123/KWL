@@ -3,70 +3,61 @@ import type { Size } from "./sizes";
 
 export type SubscribeInput = {
   email: string;
+  phone: string;
   colorway: Colorway;
   size?: Size | "";
+  /** bot traps: hidden field (must stay empty) and ms since the form appeared */
+  hp: string;
+  ms: number;
 };
 
-export type SubscribeResult = { ok: true } | { ok: false; error: "server" | "network" };
+export type SubscribeResult =
+  | { ok: true; duplicate: boolean }
+  | { ok: false; error: "email" | "phone" | "empty" | "server" | "network" };
+
+/** Shown under the form and stored with every phone signup, so the record matches what people saw. */
+export const SMS_CONSENT =
+  "By entering a phone number you agree to get recurring automated marketing texts from KWL Studio. Consent is not a condition of purchase. Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help.";
+
+export function isEmail(v: string) {
+  return /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/.test(v) && v.length <= 254;
+}
 
 /**
- * Klaviyo client subscriptions for Drop 001.
- * Env: NEXT_PUBLIC_KLAVIYO_PUBLIC_KEY, NEXT_PUBLIC_KLAVIYO_LIST_ID.
- * Missing either → simulated success after 400 ms (dev warning only).
+ * Phone to E.164, or null. US/Canada numbers work without +1; anything else needs its country code.
+ * shortcut: shape check only (Klaviyo does the real per-country check), add libphonenumber if bad numbers get through.
  */
+export function normalizePhone(v: string): string | null {
+  const s = v.trim();
+  if (/[^\d\s().+-]/.test(s) || s.lastIndexOf("+") > 0) return null;
+  const d = s.replace(/\D/g, "");
+  if (s.startsWith("+")) return /^[1-9]\d{7,14}$/.test(d) ? `+${d}` : null;
+  if (/^[2-9]\d{2}[2-9]\d{6}$/.test(d)) return `+1${d}`;
+  if (/^1[2-9]\d{2}[2-9]\d{6}$/.test(d)) return `+${d}`;
+  if (d.startsWith("00") && /^[1-9]\d{7,14}$/.test(d.slice(2))) return `+${d.slice(2)}`;
+  return null;
+}
+
+/** Posts to our server function (app/api/subscribe), which holds the Klaviyo key. */
 export async function subscribe(input: SubscribeInput): Promise<SubscribeResult> {
-  const publicKey = process.env.NEXT_PUBLIC_KLAVIYO_PUBLIC_KEY?.trim() ?? "";
-  const listId = process.env.NEXT_PUBLIC_KLAVIYO_LIST_ID?.trim() ?? "";
-
-  if (!publicKey || !listId) {
-    if (process.env.NODE_ENV !== "production") {
-      console.warn("[klaviyo] NEXT_PUBLIC_KLAVIYO_PUBLIC_KEY or NEXT_PUBLIC_KLAVIYO_LIST_ID missing; simulating signup.");
-    }
-    await new Promise((r) => setTimeout(r, 400));
-    return { ok: true };
-  }
-
-  const properties: Record<string, string> = {
-    drop001_colorway: `${input.colorway.id} ${input.colorway.name}`,
-  };
-  if (input.size) properties.drop001_size = input.size;
-
+  const p = new URLSearchParams(window.location.search);
+  const source = [window.location.host, p.get("utm_source")].filter(Boolean).join(" · ");
   try {
-    const res = await fetch(
-      `https://a.klaviyo.com/client/subscriptions/?company_id=${encodeURIComponent(publicKey)}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          revision: "2024-10-15",
-        },
-        body: JSON.stringify({
-          data: {
-            type: "subscription",
-            attributes: {
-              profile: {
-                data: {
-                  type: "profile",
-                  attributes: {
-                    email: input.email.trim(),
-                    properties,
-                  },
-                },
-              },
-            },
-            relationships: {
-              list: {
-                data: {
-                  type: "list",
-                  id: listId,
-                },
-              },
-            },
-          },
-        }),
-      },
-    );
-    if (res.ok || res.status === 202) return { ok: true };
+    const res = await fetch("/api/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: input.email,
+        phone: input.phone,
+        size: input.size ?? "",
+        colorway: `${input.colorway.id} ${input.colorway.name}`,
+        source,
+        hp: input.hp,
+        ms: input.ms,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data && typeof data.ok === "boolean") return data as SubscribeResult;
     return { ok: false, error: "server" };
   } catch {
     return { ok: false, error: "network" };

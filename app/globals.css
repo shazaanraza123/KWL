@@ -695,3 +695,47 @@ main.contact {
   color: inherit;
   user-select: all;
 }
+
+/* ---------- signup: phone consent + bot trap ---------- */
+.consent {
+  color: var(--fg);
+}
+
+.consent a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+/* ---------- privacy ---------- */
+.legal {
+  align-items: flex-start;
+  padding-bottom: 64px;
+}
+
+.legal h2 {
+  margin: 40px 0 8px;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--fg);
+}
+
+.legal p {
+  margin: 0 0 8px;
+  max-width: 60ch;
+  line-height: 1.7;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: var(--mute);
+}
+
+.legal p a {
+  color: var(--fg);
+}
