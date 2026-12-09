@@ -590,8 +590,8 @@ export class BeltScene {
     const front = b.z + (bg.userData.front as number);
     // champagne metal reflects far more than black: same visible effect on both
     const light = new THREE.Color(this.cw.hw).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4;
-    const E = light ? 0.9 : 2.6;
-    const S = light ? 4000 : 16000;
+    const E = light ? 3 : 9;
+    const S = light ? 12000 : 50000;
     glint.position.set(b.x, b.y + 36.5, front + 1);
     // fast in (60 ms), slower fade (500 ms)
     const IN = 60;
