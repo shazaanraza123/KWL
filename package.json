@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "stills": "node scripts/capture-stills.mjs"
   },
   "dependencies": {
     "next": "16.4.6",
@@ -21,6 +22,7 @@
     "@types/three": "^0.170.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "playwright": "^1.65.2",
     "typescript": "^5"
   }
 }

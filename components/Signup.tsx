@@ -41,7 +41,6 @@ export function Signup({ colorway }: Props) {
     return (
       <div className="done" aria-live="polite">
         <span>YOU&apos;RE ON THE LIST.</span>
-        <span className="k">DROP 001 / TBA</span>
       </div>
     );
   }
@@ -95,7 +94,7 @@ export function Signup({ colorway }: Props) {
         {msg}
       </div>
       <p className="fine">
-        Your email is only used for drop alerts. Size and colorway are optional and help us decide how many to make.
+        Drop alerts only. Size and colorway optional.
       </p>
     </form>
   );

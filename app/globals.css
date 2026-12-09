@@ -53,6 +53,11 @@ button {
   outline-offset: 5px;
 }
 
+/* Some in-app browsers keep a ring after a tap or click. */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -261,28 +266,6 @@ footer a:hover {
   color: var(--fg);
 }
 
-.pop {
-  position: fixed;
-  inset: 0;
-  background: #fff;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 30;
-}
-
-.pop.go {
-  animation: pop 0.5s ease-out;
-}
-
-@keyframes pop {
-  0% {
-    opacity: 0.92;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
 @media (max-width: 640px) {
   body {
     padding-block: 22px 18px;
@@ -291,25 +274,43 @@ footer a:hover {
   .stage {
     height: 190px;
     margin-top: 6px;
+    /* narrower fade so the buckle and tip stay clear in FLAT */
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 3%, #000 97%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0, #000 3%, #000 97%, transparent 100%);
   }
 
   .row {
     gap: 8px 18px;
   }
 
+  /* 2 x 2: four names, no orphan line. */
   .cws {
-    margin-top: 16px;
+    margin-top: 6px;
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    justify-items: start;
+    gap: 0 18px;
+    font-size: 11px;
+  }
+
+  .ctl {
+    margin-top: 2px;
+  }
+
+  .drop {
+    margin-top: 10px;
+  }
+
+  form,
+  .done {
+    margin-top: 4px;
+    gap: 4px;
   }
 
   footer {
     justify-content: center;
-    margin-top: 26px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pop.go {
-    animation: none;
+    margin-top: 22px;
   }
 }
 
@@ -508,6 +509,25 @@ body {
 
   .grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  /* Size table fits a 360 px screen; SIZE stays pinned if it ever has to scroll. */
+  .guide table {
+    min-width: 0;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+
+  .guide th,
+  .guide td {
+    padding-right: 6px;
+  }
+
+  .guide th:first-child,
+  .guide td:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--bg);
   }
 }
 

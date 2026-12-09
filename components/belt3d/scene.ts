@@ -6,7 +6,7 @@
  */
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import type { BeltView, Colorway, Side } from "@/lib/colorways";
+import { PAGE_BG, type BeltView, type Colorway, type Side } from "@/lib/colorways";
 
 /* ---------- size M geometry (tech pack) ---------- */
 const W = 35;
@@ -16,8 +16,8 @@ const THICK = LAYER.a + LAYER.core + LAYER.b;
 const HOLES = [0, 1, 2, 3, 4, 5].map((i) => 850 + (i - 2.5) * 25.5);
 const HOLE_R = 2;
 const TIP = HOLES[5] + 160;
-const STARS: number[] = [];
-for (let x = 114; x <= HOLES[0] - 32 - 12.75; x += 65) STARS.push(x);
+/** 5 star cutouts, as in the renders. */
+const STARS = [0, 1, 2, 3, 4].map((i) => 130 + i * 135);
 const STAR_W = 25.5;
 const BUCKLE_X = 8; // star centroid
 const POST_X = 24;
@@ -67,9 +67,12 @@ type SegmentSpec = {
   /** scene x of strap position p: x = p + shift */
   shift: number;
   tip: boolean;
+  /** skip stars left of this scene x (closed view: they would show beside the tail's tip) */
+  starsFrom?: number;
 };
 
-function stripShape(spec: SegmentSpec, layer: "a" | "core" | "b"): THREE.Shape {
+/** One outline for every layer: stars and holes are cut through the whole strap. */
+function stripShape(spec: SegmentSpec, rotStars: boolean): THREE.Shape {
   const x0 = spec.p0 + spec.shift;
   const x1 = spec.p1 + spec.shift;
   const s = new THREE.Shape();
@@ -84,14 +87,12 @@ function stripShape(spec: SegmentSpec, layer: "a" | "core" | "b"): THREE.Shape {
   s.lineTo(x0, HALF);
   s.lineTo(x0, -HALF);
   const inSeg = (p: number, m: number) => p - m > spec.p0 && p + m < spec.p1 - (spec.tip ? HALF : 0);
-  if (layer !== "core") {
-    for (const p of STARS) {
-      if (!inSeg(p, STAR_W / 2 + 1)) continue;
-      const h = new THREE.Path();
-      // face B stars are cut rotated 180°: after the real flip they read point-up
-      roundedPath(h, starVerts(STAR_W, layer === "b"), 0.6, 0.4, p + spec.shift, 0);
-      s.holes.push(h);
-    }
+  for (const p of STARS) {
+    if (!inSeg(p, STAR_W / 2 + 1)) continue;
+    if (spec.starsFrom !== undefined && p + spec.shift < spec.starsFrom) continue;
+    const h = new THREE.Path();
+    roundedPath(h, starVerts(STAR_W, rotStars), 0.6, 0.4, p + spec.shift, 0);
+    s.holes.push(h);
   }
   for (const p of HOLES) {
     if (!inSeg(p, HOLE_R + 0.5)) continue;
@@ -124,54 +125,32 @@ function loadTex(loader: THREE.TextureLoader, url: string, repeat: number, color
   return t;
 }
 
-function starburstTexture(): THREE.CanvasTexture {
-  const S = 256;
+/** One crisp 4-point glint: thin tapered spikes and a tiny core, no halo. */
+function glintTexture(): THREE.CanvasTexture {
+  const S = 128;
   const c = document.createElement("canvas");
   c.width = c.height = S;
   const g = c.getContext("2d")!;
   const m = S / 2;
-  const halo = g.createRadialGradient(m, m, 0, m, m, m);
-  halo.addColorStop(0, "rgba(255,255,255,1)");
-  halo.addColorStop(0.035, "rgba(255,255,255,0.95)");
-  halo.addColorStop(0.09, "rgba(235,242,255,0.18)");
-  halo.addColorStop(0.4, "rgba(220,230,255,0.03)");
-  halo.addColorStop(1, "rgba(220,230,255,0)");
-  g.fillStyle = halo;
-  g.fillRect(0, 0, S, S);
-  const spike = (angle: number, len: number, width: number, alpha: number) => {
+  g.fillStyle = "#fff";
+  // horizontal and vertical spike: four points
+  for (const rot of [0, Math.PI / 2]) {
     g.save();
     g.translate(m, m);
-    g.rotate(angle);
-    const grad = g.createLinearGradient(0, 0, len, 0);
-    grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
-    grad.addColorStop(0.35, `rgba(240,246,255,${alpha * 0.45})`);
-    grad.addColorStop(1, "rgba(255,240,225,0)");
-    g.fillStyle = grad;
+    g.rotate(rot);
     g.beginPath();
-    g.moveTo(0, -width);
-    g.lineTo(len, 0);
-    g.lineTo(0, width);
+    g.moveTo(-m, 0);
+    g.lineTo(0, -3);
+    g.lineTo(m, 0);
+    g.lineTo(0, 3);
     g.closePath();
     g.fill();
     g.restore();
-  };
-  for (let i = 0; i < 4; i++) spike((i * Math.PI) / 2, m, 3.2, 1);
-  for (let i = 0; i < 4; i++) spike(Math.PI / 4 + (i * Math.PI) / 2, m * 0.45, 1.6, 0.45);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function glowTexture(): THREE.CanvasTexture {
-  const S = 256;
-  const c = document.createElement("canvas");
-  c.width = c.height = S;
-  const g = c.getContext("2d")!;
-  const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  grad.addColorStop(0, "rgba(235,240,250,0.55)");
-  grad.addColorStop(0.35, "rgba(220,228,245,0.18)");
-  grad.addColorStop(1, "rgba(220,228,245,0)");
-  g.fillStyle = grad;
+  }
+  const core = g.createRadialGradient(m, m, 0, m, m, 10);
+  core.addColorStop(0, "rgba(255,255,255,1)");
+  core.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = core;
   g.fillRect(0, 0, S, S);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -180,6 +159,21 @@ function glowTexture(): THREE.CanvasTexture {
 
 /* ---------- easing ---------- */
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** FLIP timing: the turn, then a short leather settle. */
+const FLIP_TURN = 700;
+const FLIP_SETTLE = 120;
+export const FLIP_MS = FLIP_TURN + FLIP_SETTLE;
+
+/** Keeper in a pivot on the strap stack's centre line, so it turns with the strap. */
+function keeperPivot(keeper: THREE.Mesh, z: number, innerDepth: number) {
+  const pivot = new THREE.Group();
+  const centre = z - innerDepth / 2; // the keeper's opening spans z - innerDepth .. z
+  pivot.position.set(0, 0, centre);
+  keeper.position.z = z - centre;
+  pivot.add(keeper);
+  return pivot;
+}
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 
 type Anim = { start: number; dur: number; step: (k: number) => void; done?: () => void };
@@ -190,6 +184,8 @@ export type BeltSceneOptions = {
   side: Side;
   view: BeltView;
   reducedMotion: boolean;
+  /** debug: stretch every animation by this factor (?slow=20) to screenshot single frames */
+  slow?: number;
   onFirstFrame?: () => void;
   preserveDrawingBuffer?: boolean;
 };
@@ -216,11 +212,16 @@ export class BeltScene {
     hw: THREE.MeshPhysicalMaterial;
     buckle: THREE.MeshPhysicalMaterial;
   };
-  private groups: Record<BeltView, { root: THREE.Group; straps: THREE.Group[] }>;
-  private flashFx: { group: THREE.Group; bursts: { s: THREE.Sprite; delay: number; size: number; spin: number }[]; glow: THREE.Sprite; dots: THREE.Points; dotMat: THREE.ShaderMaterial };
+  private groups: Record<BeltView, { root: THREE.Group; straps: THREE.Group[]; turn: THREE.Group[] }>;
+  private flipping = false;
+  /** debug (?capture): freeze every animation at this many ms of its own time; null = run */
+  debugHold: number | null = null;
+  private flashFx: ReturnType<BeltScene["buildFlash"]>;
+  private edgeLight: THREE.DirectionalLight;
+  private slow: number;
+
   private key: THREE.SpotLight;
   private flashing = false;
-  private sparkle: THREE.Texture;
   private disposed = false;
   private texturesReady = false;
 
@@ -229,6 +230,7 @@ export class BeltScene {
     this.side = o.side;
     this.view = o.view;
     this.reduced = o.reducedMotion;
+    this.slow = o.slow ?? 1;
     this.onFirstFrame = o.onFirstFrame;
 
     const r = new THREE.WebGLRenderer({
@@ -239,9 +241,10 @@ export class BeltScene {
       powerPreference: "high-performance",
     });
     r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    r.setClearColor(new THREE.Color("#0d0d0d"), 1);
+    r.setClearColor(new THREE.Color(PAGE_BG), 1);
     r.toneMapping = THREE.NeutralToneMapping;
-    r.toneMappingExposure = 0.95;
+    // calibrated so lit leather matches the hex in lib/colorways.ts (measured from screenshots)
+    r.toneMappingExposure = 0.62;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -267,6 +270,11 @@ export class BeltScene {
     const fill = new THREE.DirectionalLight(0xffffff, 0.35);
     fill.position.set(420, -80, 300);
     this.scene.add(rim, fill);
+    // near-black leather only: light from straight above grazes the face but lights the strap's
+    // top edge and the lower wall of every cutout, so outlines read against the page
+    this.edgeLight = new THREE.DirectionalLight(0xffffff, 0);
+    this.edgeLight.position.set(0, 1000, 160);
+    this.scene.add(this.edgeLight);
 
     // materials
     // first frame waits for every texture: an unloaded roughness map samples as 0 (mirror)
@@ -278,7 +286,7 @@ export class BeltScene {
     const nrm = loadTex(loader, "/textures/leather-normal.webp", 1 / 20);
     const rough = loadTex(loader, "/textures/leather-rough.webp", 1 / 20);
     const powder = loadTex(loader, "/textures/powder-normal.webp", 1 / 18);
-    this.sparkle = loadTex(loader, "/textures/bead-sparkle.webp", 1 / 26);
+
     const leather = () =>
       new THREE.MeshPhysicalMaterial({
         roughness: 1,
@@ -291,7 +299,8 @@ export class BeltScene {
       a: leather(),
       b: leather(),
       core: leather(),
-      edge: new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0 }),
+      // matte painted edge: reads as the dark ring inside each cutout, no specular sliver
+      edge: new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
       hw: new THREE.MeshPhysicalMaterial({
         roughness: 0.72,
         metalness: 0.25,
@@ -303,8 +312,6 @@ export class BeltScene {
         metalness: 0.25,
         normalMap: powder,
         normalScale: new THREE.Vector2(0.25, 0.25),
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0,
       }),
     };
     this.mats.core.normalScale.set(0.5, 0.5);
@@ -319,18 +326,42 @@ export class BeltScene {
   }
 
   /* ---------- builders ---------- */
+  private static LAYERS: ["b" | "core" | "a", number, number][] = [
+    ["b", -THICK / 2, LAYER.b],
+    ["core", -THICK / 2 + LAYER.b, LAYER.core],
+    ["a", -THICK / 2 + LAYER.b + LAYER.core, LAYER.a],
+  ];
+
+  private layerGeo(spec: SegmentSpec, z: number, depth: number) {
+    const bevel = { bevelEnabled: true, bevelThickness: 0.18, bevelSize: 0.18, bevelSegments: 2, curveSegments: 10 };
+    // stars are cut point-up for whichever face is out (see recut)
+    const geo = new THREE.ExtrudeGeometry(stripShape(spec, this.side === "b"), { depth: depth - 0.36, ...bevel });
+    geo.translate(0, 0, z + 0.18);
+    return addPlanarTangents(geo);
+  }
+
+  /**
+   * Stars read point-up on both faces, as in the renders. A single through-cut flipped
+   * over the long axis would land point-down, so the cut is re-oriented for the face
+   * that is out, swapped at the edge-on frame where it can't be seen.
+   */
+  private recut() {
+    this.litEdges();
+    for (const g of [...this.groups.closed.straps, ...this.groups.flat.straps]) {
+      g.children.forEach((m, i) => {
+        const mesh = m as THREE.Mesh;
+        const [, z, depth] = BeltScene.LAYERS[i];
+        mesh.geometry.dispose();
+        mesh.geometry = this.layerGeo(g.userData.spec, z, depth);
+      });
+    }
+  }
+
   private strapMesh(spec: SegmentSpec): THREE.Group {
     const g = new THREE.Group();
-    const bevel = { bevelEnabled: true, bevelThickness: 0.18, bevelSize: 0.18, bevelSegments: 2, curveSegments: 10 };
-    const layers: ["b" | "core" | "a", number, number][] = [
-      ["b", -THICK / 2, LAYER.b],
-      ["core", -THICK / 2 + LAYER.b, LAYER.core],
-      ["a", -THICK / 2 + LAYER.b + LAYER.core, LAYER.a],
-    ];
-    for (const [name, z, depth] of layers) {
-      const geo = new THREE.ExtrudeGeometry(stripShape(spec, name), { depth: depth - 0.36, ...bevel });
-      geo.translate(0, 0, z + 0.18);
-      addPlanarTangents(geo);
+    g.userData.spec = spec;
+    for (const [name, z, depth] of BeltScene.LAYERS) {
+      const geo = this.layerGeo(spec, z, depth);
       const capMat = name === "a" ? this.mats.a : name === "b" ? this.mats.b : this.mats.core;
       const mesh = new THREE.Mesh(geo, [capMat, this.mats.edge]);
       mesh.castShadow = true;
@@ -386,107 +417,78 @@ export class BeltScene {
   private buildClosed() {
     const root = new THREE.Group();
     // strap start: from inside the clip (R-40) to off frame on the right
-    const start = this.strapMesh({ p0: -40, p1: 760, shift: 0, tip: false });
+    const tailTip = TIP + POST_X - ENGAGED;
+    const start = this.strapMesh({ p0: -40, p1: 760, shift: 0, tip: false, starsFrom: tailTip + STAR_W });
     start.position.set(0, 0, THICK / 2);
     // tail: comes in from the left, fastened on hole 3 at the post, ends in its tip right of the keeper
     const shift = POST_X - ENGAGED;
     const tail = this.strapMesh({ p0: -760 - shift, p1: TIP, shift, tip: true });
     tail.position.set(0, 0, THICK + 0.3 + THICK / 2);
     const keeper = this.keeperMesh(THICK * 2 + 0.6);
-    keeper.position.set(KEEPER_X - 4.1, 0, THICK * 2 + 0.6 - 0.2);
+    keeper.position.set(KEEPER_X - 4.1, 0, 0);
+    const kp = keeperPivot(keeper, THICK * 2 + 0.6 - 0.2, THICK * 2 + 0.6);
     const buckle = this.buckleMesh();
     buckle.position.set(BUCKLE_X, 0, THICK * 2 + 0.3 + 1.2);
-    root.add(start, tail, keeper, buckle);
+    root.add(start, tail, kp, buckle);
     root.userData = { buckle, focus: new THREE.Vector3(BUCKLE_X, 0, 0) };
-    return { root, straps: [start, tail] };
+    return { root, straps: [start, tail], turn: [start, tail, kp] };
   }
 
   private buildFlat() {
     const root = new THREE.Group();
-    const strap = this.strapMesh({ p0: -40, p1: TIP, shift: 0, tip: true });
+    // starts under the buckle so its cut end never shows beside the star
+    const strap = this.strapMesh({ p0: -4, p1: TIP, shift: 0, tip: true });
     strap.position.set(0, 0, THICK / 2);
     const keeper = this.keeperMesh(THICK + 0.6);
-    keeper.position.set(KEEPER_X - 4.1, 0, THICK + 0.6 - 0.3);
+    keeper.position.set(KEEPER_X - 4.1, 0, 0);
+    const kp = keeperPivot(keeper, THICK + 0.6 - 0.3, THICK + 0.6);
     const buckle = this.buckleMesh();
     buckle.position.set(BUCKLE_X, 0, THICK + 1.2);
-    root.add(strap, keeper, buckle);
+    root.add(strap, kp, buckle);
     root.userData = { buckle, focus: new THREE.Vector3((BUCKLE_X - 42 + TIP) / 2, 0, 0) };
-    return { root, straps: [strap] };
+    return { root, straps: [strap], turn: [strap, kp] };
   }
 
+  /**
+   * FLASH, built from light only: the buckle's edges and bevels catch light, a band of sheen
+   * glides diagonally across the satin face, and crisp 4-point glints pop on two tips.
+   */
   private buildFlash() {
-    const group = new THREE.Group();
-    group.visible = false;
-    const tex = starburstTexture();
-    const verts = starVerts(70);
-    const inside = (x: number, y: number) => {
-      let c = false;
-      for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
-        const [xi, yi] = verts[i];
-        const [xj, yj] = verts[j];
-        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-      }
-      return c;
+    // edges and bevels: brightened inside the buckle material only, so the leather is untouched.
+    // Bevels tilt away from the camera, so the term is ~0 on the flat face and strong on the edges.
+    const edge = { value: 0 };
+    // sheen: a soft diagonal band (buckle space, mm) at position uSweep, strength uSheen, on the face only
+    const sheen = { value: 0 };
+    const sweepAt = { value: 0 };
+    this.mats.buckle.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, { uEdge: edge, uSheen: sheen, uSweep: sweepAt });
+      sh.vertexShader = sh.vertexShader
+        .replace("void main() {", "varying vec2 vStarXY;\nvoid main() {")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vStarXY = position.xy;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("void main() {", "uniform float uEdge;\nuniform float uSheen;\nuniform float uSweep;\nvarying vec2 vStarXY;\nvoid main() {")
+        .replace(
+          "#include <emissivemap_fragment>",
+          [
+            "#include <emissivemap_fragment>",
+            "  float rimK = 1.0 - abs(normalize(vNormal).z);",
+            "  float band = exp(-pow((dot(vStarXY, vec2(0.8, 0.6)) - uSweep) / 9.0, 2.0));",
+            "  totalEmissiveRadiance += vec3(uEdge * rimK + uSheen * band * (1.0 - rimK));",
+          ].join("\n"),
+        );
     };
-    const rnd = (() => {
-      let s = 11;
-      return () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    })();
-    const sample = (bias: number) => {
-      for (;;) {
-        const x = (rnd() * 2 - 1) * 38;
-        const y = (rnd() * 2 - 1) * 38;
-        if (inside(x, y) && rnd() < Math.exp(-(x * x + y * y) / (bias * bias))) return [x, y];
-      }
-    };
-    const glow = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, opacity: 0 }),
+    // point light close to the face: a soft specular streak on satin metal, no spotlight disc
+    const sweep = new THREE.PointLight(0xffffff, 0, 0, 2);
+    this.scene.add(sweep);
+    const glint = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: glintTexture(), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, opacity: 0, rotation: 0.12 }),
     );
-    glow.scale.set(190, 190, 1);
-    group.add(glow);
-    const bursts: { s: THREE.Sprite; delay: number; size: number; spin: number }[] = [];
-    for (let i = 0; i < 8; i++) {
-      const [x, y] = sample(i < 2 ? 18 : 34);
-      const s = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, opacity: 0, rotation: (rnd() - 0.5) * 0.5 }),
-      );
-      s.position.set(x, y, 4);
-      group.add(s);
-      bursts.push({ s, delay: rnd() * 0.3, size: 14 + rnd() * 24 + (i < 2 ? 8 : 0), spin: (rnd() - 0.5) * 0.6 });
-    }
-    const n = 420;
-    const pos = new Float32Array(n * 3);
-    const ph = new Float32Array(n);
-    const sz = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const [x, y] = sample(60);
-      pos.set([x, y, 3.2], i * 3);
-      ph[i] = rnd() * 6.283;
-      sz[i] = 1.6 + rnd() * 2.6;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("phase", new THREE.BufferAttribute(ph, 1));
-    geo.setAttribute("psize", new THREE.BufferAttribute(sz, 1));
-    const dotMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uLevel: { value: 0 }, uDpr: { value: this.renderer.getPixelRatio() } },
-      vertexShader: `
-        attribute float phase; attribute float psize; uniform float uTime; uniform float uDpr; varying float vA;
-        void main(){ vA = 0.35 + 0.65*pow(0.5+0.5*sin(uTime*14.0+phase*3.0),3.0);
-          gl_PointSize = psize*uDpr; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-      fragmentShader: `
-        uniform float uLevel; varying float vA;
-        void main(){ float d = length(gl_PointCoord-0.5); float a = smoothstep(0.5,0.0,d);
-          gl_FragColor = vec4(vec3(1.0), a*vA*uLevel); }`,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const dots = new THREE.Points(geo, dotMat);
-    group.add(dots);
-    this.scene.add(group);
-    return { group, bursts, glow, dots, dotMat };
+    glint.renderOrder = 10;
+    const glint2 = glint.clone();
+    glint2.material = glint.material.clone();
+    glint2.material.rotation = -0.2;
+    this.scene.add(glint, glint2);
+    return { edge, sheen, sweepAt, sweep, glint, glint2 };
   }
 
   /* ---------- state ---------- */
@@ -494,28 +496,97 @@ export class BeltScene {
     const c = this.cw;
     this.mats.a.color.set(c.a.c);
     this.mats.b.color.set(c.b.c);
-    this.mats.core.color.set(c.star);
+    // near-black leather vanishes on the page: stronger grain highlights and a soft rim on the edges
+    for (const m of [this.mats.a, this.mats.b]) {
+      const dark = m.color.getHSL({ h: 0, s: 0, l: 0 }).l < 0.15;
+      m.normalScale.setScalar((dark ? 1 : 0.55) * (this.view === "flat" ? 2.5 : 1));
+      m.specularIntensity = dark ? 1.6 : 0.75;
+      // never exactly 0: toggling sheen recompiles the shader and the strap drops out for a few frames
+      m.sheen = dark ? 1 : 0.001;
+      m.sheenColor.set(0x8a8a8a);
+      m.sheenRoughness = 0.4;
+    }
+    this.mats.core.color.set(c.edge);
     this.mats.edge.color.set(c.edge);
     this.mats.hw.color.set(c.hw);
     this.mats.buckle.color.set(c.hw);
     const light = new THREE.Color(c.hw).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4;
+    // satin, not chalky: gives the flash something to reflect
     for (const m of [this.mats.hw, this.mats.buckle]) {
-      m.roughness = light ? 0.66 : 0.72;
-      m.metalness = light ? 0.05 : 0.25;
+      m.roughness = light ? 0.5 : 0.48;
+      m.metalness = light ? 0.2 : 0.55;
     }
+    this.litEdges();
     this.invalidate();
   }
 
+  /** Resting edge light on black hardware so the star's outline reads on the page. */
+  private get edgeRest() {
+    return new THREE.Color(this.cw.hw).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4 ? 0 : 0.3;
+  }
+
+  private litEdges() {
+    this.flashFx.edge.value = this.edgeRest;
+    const face = this.side === "a" ? this.cw.a : this.cw.b;
+    const dark = new THREE.Color(face.c).getHSL({ h: 0, s: 0, l: 0 }).l < 0.15;
+    this.edgeLight.intensity = dark ? 2.6 : 0;
+  }
+
+  /**
+   * FLIP: strap, cutouts, holes, tip and keeper turn 180° about the strap's long axis, passing
+   * edge-on at the midpoint. Fixed lights do the shading: the outgoing face darkens as it turns
+   * away, the painted edge catches a highlight edge-on, the incoming face brightens. The buckle
+   * lifts clear and tilts with the turn, then lands back exactly upright.
+   */
   private applySide(animate: boolean) {
     const target = this.side === "a" ? 0 : Math.PI;
-    const straps = [...this.groups.closed.straps, ...this.groups.flat.straps];
+    const turn = [...this.groups.closed.turn, ...this.groups.flat.turn];
+    const buckles = [this.groups.closed.root.userData.buckle, this.groups.flat.root.userData.buckle] as THREE.Group[];
+    for (const g of [...turn, ...buckles]) g.userData.z0 ??= g.position.z;
     if (!animate || this.reduced) {
-      straps.forEach((s) => (s.rotation.x = target));
+      this.recut();
+      turn.forEach((g) => (g.rotation.x = target));
       this.invalidate();
       return;
     }
-    const from = straps[0].rotation.x;
-    this.run(520, (k) => straps.forEach((s) => (s.rotation.x = from + (target - from) * easeInOut(k))));
+    const from = turn[0].rotation.x;
+    const edge = this.mats.edge;
+    edge.emissive.set(0xffffff);
+    let cut = false;
+    this.flipping = true;
+    this.run(
+      FLIP_MS,
+      (k) => {
+        const t = k * FLIP_MS;
+        const e = easeInOut(clamp01(t / FLIP_TURN));
+        const s = Math.sin(Math.PI * e); // 0 flat, 1 edge-on
+        if (!cut && e >= 0.5) {
+          cut = true;
+          this.recut(); // edge-on: the swap can't be seen
+        }
+        // leather settle: a 0.6 mm landing dip after the turn, no bounce
+        const settle = t > FLIP_TURN ? Math.sin((Math.PI * (t - FLIP_TURN)) / FLIP_SETTLE) : 0;
+        for (const g of turn) {
+          g.rotation.x = from + (target - from) * e;
+          g.position.z = g.userData.z0 - 0.6 * settle;
+        }
+        // the swinging strap half reaches 17.5 mm toward the camera: lift the buckle clear of it
+        for (const b of buckles) {
+          b.position.z = b.userData.z0 + 19 * s;
+          b.rotation.x = -0.3 * s;
+        }
+        edge.emissiveIntensity = 0.2 * s ** 8; // edge catches light only near edge-on
+      },
+      () => {
+        for (const b of buckles) {
+          b.position.z = b.userData.z0;
+          b.rotation.x = 0;
+        }
+        edge.emissiveIntensity = 0;
+        this.flipping = false;
+        this.invalidate();
+      },
+    );
   }
 
   private frame() {
@@ -527,30 +598,33 @@ export class BeltScene {
     const mobile = w < 560;
     // closed: fixed buckle scale in px per mm, strap runs to the screen edges
     // flat: whole belt fits inside the content column (max 1100 px)
-    const visibleW = this.view === "closed" ? w / (mobile ? 1.75 : 3.6) : (1180 * w) / Math.min(w, 1100);
+    // flat on phone: buckle end only, strap about 40 px tall (35 mm); the tip and holes run off the right
+    const visibleW = this.view === "closed" ? w / (mobile ? 1.75 : 3.6) : mobile ? (w * W) / 40 : (1180 * w) / Math.min(w, 1100);
     const visibleH = Math.max(visibleW / aspect, this.view === "closed" ? 118 : 60);
     const vfov = (this.camera.fov * Math.PI) / 180;
     const dist = visibleH / 2 / Math.tan(vfov / 2);
-    const focus = this.groups[this.view].root.userData.focus as THREE.Vector3;
+    const focus = (this.groups[this.view].root.userData.focus as THREE.Vector3).clone();
+    if (mobile && this.view === "flat") focus.x = -48 + visibleW / 2;
     const tilt = 5 * (Math.PI / 180);
     this.camera.position.set(focus.x, focus.y + Math.sin(tilt) * dist, Math.cos(tilt) * dist);
     this.camera.lookAt(focus.x, focus.y, 0);
     this.camera.updateProjectionMatrix();
-    const far = this.view === "closed" ? 1 : 3.2;
+    const far = this.view === "closed" ? 1 : 1.9;
     this.key.target.position.copy(focus);
+    // FLAT: aim the key toward the buckle end so light falls off gently toward the tip, like a photo
+    if (this.view === "flat") this.key.target.position.x = focus.x - 140;
     this.key.position.set(focus.x - 260 * far, 420 * far, 520 * far);
-    this.key.angle = this.view === "closed" ? 0.42 : 0.5;
+    this.key.angle = this.view === "closed" ? 0.42 : 0.56;
     this.key.shadow.camera.near = 50;
     this.key.shadow.camera.far = 6000;
     this.key.shadow.camera.updateProjectionMatrix();
-    const b = this.groups[this.view].root.userData.buckle as THREE.Group;
-    this.flashFx.group.position.set(b.position.x, b.position.y, b.position.z);
     return { w, h };
   }
 
   private applyView(animate: boolean) {
     this.groups.closed.root.visible = this.view === "closed";
     this.groups.flat.root.visible = this.view === "flat";
+    this.applyColorway();
     this.resize();
     if (animate) this.invalidate();
   }
@@ -576,69 +650,57 @@ export class BeltScene {
   get isAnimating() {
     return this.anims.length > 0;
   }
-
-  flash() {
-    if (!this.cw.flash) return;
-    const fx = this.flashFx;
-    fx.group.visible = true;
-    this.flashing = true;
-    const m = this.mats.buckle;
-    const baseColor = new THREE.Color(this.cw.hw);
-    const litColor = new THREE.Color("#6f757e");
-    if (this.reduced) {
-      m.color.copy(litColor);
-      m.emissiveMap = this.sparkle;
-      m.emissiveIntensity = 0.55;
-      m.needsUpdate = true;
-      fx.glow.material.opacity = 0.45;
-      fx.bursts.forEach((b, i) => {
-        if (i < 6) {
-          b.s.material.opacity = 0.9;
-          b.s.scale.setScalar(b.size);
-        }
-      });
-      fx.dotMat.uniforms.uLevel.value = 0.6;
-      this.invalidate();
-      window.setTimeout(() => this.endFlash(), 1200);
-      return;
-    }
-    m.emissiveMap = this.sparkle;
-    m.needsUpdate = true;
-    const T = 1800;
-    this.run(T, (k) => {
-      const t = k * T;
-      const up = clamp01(t / 120);
-      const down = 1 - clamp01((t - 1200) / 600);
-      const level = up * down;
-      m.color.copy(baseColor).lerp(litColor, level);
-      m.emissiveIntensity = 0.5 * level;
-      fx.glow.material.opacity = 0.38 * level;
-      fx.dotMat.uniforms.uLevel.value = level;
-      fx.dotMat.uniforms.uTime.value = t / 1000;
-      for (const b of fx.bursts) {
-        const bt = clamp01((t / 1000 - b.delay) / 0.18);
-        const tw = 0.85 + 0.3 * Math.sin(t / 55 + b.delay * 40) * Math.sin(t / 91 + b.size);
-        const a = bt * down * (0.7 + 0.3 * tw);
-        b.s.material.opacity = a;
-        b.s.material.rotation += b.spin * 0.004;
-        b.s.scale.setScalar(b.size * (0.7 + 0.45 * bt) * tw);
-      }
-    }, () => this.endFlash());
+  /** True while a FLIP is turning: extra FLIP and colorway clicks are ignored. */
+  get isFlipping() {
+    return this.flipping;
   }
 
-  private endFlash() {
-    const fx = this.flashFx;
-    const m = this.mats.buckle;
-    m.color.set(this.cw.hw);
-    m.emissiveIntensity = 0;
-    m.emissiveMap = null;
-    m.needsUpdate = true;
-    fx.group.visible = false;
-    fx.bursts.forEach((b) => (b.s.material.opacity = 0));
-    fx.glow.material.opacity = 0;
-    fx.dotMat.uniforms.uLevel.value = 0;
-    this.flashing = false;
-    this.invalidate();
+  flash() {
+    if (this.reduced || this.flashing) return;
+    this.flashing = true;
+    const { edge, sheen, sweepAt, sweep, glint, glint2 } = this.flashFx;
+    const bg = this.groups[this.view].root.userData.buckle as THREE.Group;
+    const b = bg.position;
+    const front = b.z + (bg.userData.front as number);
+    // champagne metal reflects far more than black: same visible effect on both
+    const light = new THREE.Color(this.cw.hw).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4;
+    const E = light ? 9 : 30; // edges near white at the peak
+    const H = light ? 0.45 : 1.1; // sheen band
+    const S = light ? 16000 : 70000; // point light: small lift on the leather around the buckle
+    glint.position.set(b.x, b.y + 36.5, front + 1); // top tip
+    glint2.position.set(b.x + 34.7, b.y + 11.3, front + 1); // right arm tip
+    // fast in (60 ms), slower fade (500 ms)
+    const IN = 60;
+    const T = IN + 500;
+    this.run(
+      T,
+      (k) => {
+        const t = k * T;
+        const env = t < IN ? t / IN : (1 - (t - IN) / 500) ** 2;
+        edge.value = this.edgeRest + E * env;
+        sheen.value = H * env;
+        sweepAt.value = -45 + 90 * easeInOut(k); // glides lower-left to upper-right
+        sweep.position.set(b.x - 60 + 120 * k, b.y + 25, front + 90);
+        sweep.intensity = S * env;
+        // short and sharp; the second, smaller glint trails by 25 ms
+        const pop = (t0: number) => (t0 < 0 ? 0 : t0 < IN ? t0 / IN : Math.max(0, 1 - (t0 - IN) / 260) ** 2);
+        const g1 = pop(t);
+        const g2 = pop(t - 25) * 0.8;
+        glint.material.opacity = g1;
+        glint.scale.setScalar(40 * (0.7 + 0.3 * g1));
+        glint2.material.opacity = g2;
+        glint2.scale.setScalar(24 * (0.7 + 0.3 * g2));
+      },
+      () => {
+        edge.value = this.edgeRest;
+        sheen.value = 0;
+        sweep.intensity = 0;
+        glint.material.opacity = 0;
+        glint2.material.opacity = 0;
+        this.flashing = false;
+        this.invalidate();
+      },
+    );
   }
 
   resize() {
@@ -655,7 +717,7 @@ export class BeltScene {
   }
 
   private run(dur: number, step: (k: number) => void, done?: () => void) {
-    this.anims.push({ start: performance.now(), dur, step, done });
+    this.anims.push({ start: performance.now(), dur: dur * this.slow, step, done });
     this.invalidate();
   }
 
@@ -669,7 +731,8 @@ export class BeltScene {
     if (this.disposed) return;
     const live: Anim[] = [];
     for (const a of this.anims) {
-      const k = clamp01((now - a.start) / a.dur);
+      const el = this.debugHold === null ? now - a.start : Math.min(now - a.start, this.debugHold * this.slow);
+      const k = clamp01(el / a.dur);
       a.step(k);
       if (k < 1) live.push(a);
       else a.done?.();
