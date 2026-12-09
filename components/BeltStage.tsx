@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type { BeltView, Colorway, Side } from "@/lib/colorways";
 import type { BeltScene } from "./belt3d/scene";
 
-export type BeltStageHandle = { flash: () => void };
+export type BeltStageHandle = { flash: () => void; busy: () => boolean };
 
 type Props = {
   colorway: Colorway;
@@ -37,6 +37,9 @@ export const BeltStage = forwardRef<BeltStageHandle, Props>(function BeltStage(
   useImperativeHandle(ref, () => ({
     flash() {
       scene.current?.flash();
+    },
+    busy() {
+      return scene.current?.isFlipping ?? false;
     },
   }));
 
@@ -76,8 +79,13 @@ export const BeltStage = forwardRef<BeltStageHandle, Props>(function BeltStage(
     };
   }, []);
 
-  useEffect(() => scene.current?.setColorway(colorway), [colorway]);
-  useEffect(() => scene.current?.setSide(side), [side]);
+  // a side change that comes with a colorway change (back to side A) is instant, not a flip
+  const lastCw = useRef(colorway);
+  useEffect(() => {
+    scene.current?.setColorway(colorway);
+    scene.current?.setSide(side, lastCw.current === colorway);
+    lastCw.current = colorway;
+  }, [colorway, side]);
   useEffect(() => scene.current?.setView(view), [view]);
 
   const still = `/stills/${colorway.id}-${side}-${view}.webp`;

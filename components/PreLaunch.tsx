@@ -11,19 +11,26 @@ import { Signup } from "./Signup";
 export function PreLaunch() {
   const [ci, setCi] = useState(0);
   const [side, setSide] = useState<Side>("a");
+  // the side facing front: switches at the flip's edge-on midpoint, which drives the labels
+  const [front, setFront] = useState<Side>("a");
   const [view, setView] = useState<BeltView>("closed");
   const busy = useRef(false);
   const stage = useRef<BeltStageHandle>(null);
 
   const cw = COLORWAYS[ci];
-  const face = side === "a" ? cw.a : cw.b;
+  const face = front === "a" ? cw.a : cw.b;
 
   const flip = useCallback(() => {
-    if (busy.current) return;
+    // ignore clicks mid-flip; the short lock covers the moment before the 3D scene starts turning
+    if (busy.current || stage.current?.busy()) return;
     busy.current = true;
-    setSide((s) => (s === "a" ? "b" : "a"));
-    window.setTimeout(() => (busy.current = false), 540);
-  }, []);
+    window.setTimeout(() => (busy.current = false), 100);
+    const next = side === "a" ? "b" : "a";
+    setSide(next);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // 350 ms = edge-on midpoint of the turn (FLIP_TURN / 2 in belt3d/scene.ts)
+    window.setTimeout(() => setFront(next), reduce ? 0 : 350);
+  }, [side]);
 
   function flash() {
     stage.current?.flash();
@@ -49,8 +56,10 @@ export function PreLaunch() {
         <ColorwayPicker
           index={ci}
           onChange={(i) => {
+            if (stage.current?.busy()) return;
             setCi(i);
             setSide("a");
+            setFront("a");
           }}
         />
         <BeltControls view={view} faceName={face.n} onView={setView} onFlip={flip} />

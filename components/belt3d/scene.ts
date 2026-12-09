@@ -140,14 +140,14 @@ function glintTexture(): THREE.CanvasTexture {
     g.rotate(rot);
     g.beginPath();
     g.moveTo(-m, 0);
-    g.lineTo(0, -2.2);
+    g.lineTo(0, -3);
     g.lineTo(m, 0);
-    g.lineTo(0, 2.2);
+    g.lineTo(0, 3);
     g.closePath();
     g.fill();
     g.restore();
   }
-  const core = g.createRadialGradient(m, m, 0, m, m, 7);
+  const core = g.createRadialGradient(m, m, 0, m, m, 10);
   core.addColorStop(0, "rgba(255,255,255,1)");
   core.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = core;
@@ -159,6 +159,21 @@ function glintTexture(): THREE.CanvasTexture {
 
 /* ---------- easing ---------- */
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** FLIP timing: the turn, then a short leather settle. */
+const FLIP_TURN = 700;
+const FLIP_SETTLE = 120;
+export const FLIP_MS = FLIP_TURN + FLIP_SETTLE;
+
+/** Keeper in a pivot on the strap stack's centre line, so it turns with the strap. */
+function keeperPivot(keeper: THREE.Mesh, z: number, innerDepth: number) {
+  const pivot = new THREE.Group();
+  const centre = z - innerDepth / 2; // the keeper's opening spans z - innerDepth .. z
+  pivot.position.set(0, 0, centre);
+  keeper.position.z = z - centre;
+  pivot.add(keeper);
+  return pivot;
+}
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 
 type Anim = { start: number; dur: number; step: (k: number) => void; done?: () => void };
@@ -197,7 +212,10 @@ export class BeltScene {
     hw: THREE.MeshPhysicalMaterial;
     buckle: THREE.MeshPhysicalMaterial;
   };
-  private groups: Record<BeltView, { root: THREE.Group; straps: THREE.Group[] }>;
+  private groups: Record<BeltView, { root: THREE.Group; straps: THREE.Group[]; turn: THREE.Group[] }>;
+  private flipping = false;
+  /** debug (?capture): freeze every animation at this many ms of its own time; null = run */
+  debugHold: number | null = null;
   private flashFx: ReturnType<BeltScene["buildFlash"]>;
   private edgeLight: THREE.DirectionalLight;
   private slow: number;
@@ -407,12 +425,13 @@ export class BeltScene {
     const tail = this.strapMesh({ p0: -760 - shift, p1: TIP, shift, tip: true });
     tail.position.set(0, 0, THICK + 0.3 + THICK / 2);
     const keeper = this.keeperMesh(THICK * 2 + 0.6);
-    keeper.position.set(KEEPER_X - 4.1, 0, THICK * 2 + 0.6 - 0.2);
+    keeper.position.set(KEEPER_X - 4.1, 0, 0);
+    const kp = keeperPivot(keeper, THICK * 2 + 0.6 - 0.2, THICK * 2 + 0.6);
     const buckle = this.buckleMesh();
     buckle.position.set(BUCKLE_X, 0, THICK * 2 + 0.3 + 1.2);
-    root.add(start, tail, keeper, buckle);
+    root.add(start, tail, kp, buckle);
     root.userData = { buckle, focus: new THREE.Vector3(BUCKLE_X, 0, 0) };
-    return { root, straps: [start, tail] };
+    return { root, straps: [start, tail], turn: [start, tail, kp] };
   }
 
   private buildFlat() {
@@ -421,29 +440,41 @@ export class BeltScene {
     const strap = this.strapMesh({ p0: -4, p1: TIP, shift: 0, tip: true });
     strap.position.set(0, 0, THICK / 2);
     const keeper = this.keeperMesh(THICK + 0.6);
-    keeper.position.set(KEEPER_X - 4.1, 0, THICK + 0.6 - 0.3);
+    keeper.position.set(KEEPER_X - 4.1, 0, 0);
+    const kp = keeperPivot(keeper, THICK + 0.6 - 0.3, THICK + 0.6);
     const buckle = this.buckleMesh();
     buckle.position.set(BUCKLE_X, 0, THICK + 1.2);
-    root.add(strap, keeper, buckle);
+    root.add(strap, kp, buckle);
     root.userData = { buckle, focus: new THREE.Vector3((BUCKLE_X - 42 + TIP) / 2, 0, 0) };
-    return { root, straps: [strap] };
+    return { root, straps: [strap], turn: [strap, kp] };
   }
 
   /**
-   * FLASH, built from light only: grazing lights pick out the buckle's edges and bevels,
-   * a narrow spot sweeps a sheen across the satin face, and one crisp 4-point glint sits on the top tip.
+   * FLASH, built from light only: the buckle's edges and bevels catch light, a band of sheen
+   * glides diagonally across the satin face, and crisp 4-point glints pop on two tips.
    */
   private buildFlash() {
     // edges and bevels: brightened inside the buckle material only, so the leather is untouched.
     // Bevels tilt away from the camera, so the term is ~0 on the flat face and strong on the edges.
     const edge = { value: 0 };
+    // sheen: a soft diagonal band (buckle space, mm) at position uSweep, strength uSheen, on the face only
+    const sheen = { value: 0 };
+    const sweepAt = { value: 0 };
     this.mats.buckle.onBeforeCompile = (sh) => {
-      sh.uniforms.uEdge = edge;
+      Object.assign(sh.uniforms, { uEdge: edge, uSheen: sheen, uSweep: sweepAt });
+      sh.vertexShader = sh.vertexShader
+        .replace("void main() {", "varying vec2 vStarXY;\nvoid main() {")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vStarXY = position.xy;");
       sh.fragmentShader = sh.fragmentShader
-        .replace("void main() {", "uniform float uEdge;\nvoid main() {")
+        .replace("void main() {", "uniform float uEdge;\nuniform float uSheen;\nuniform float uSweep;\nvarying vec2 vStarXY;\nvoid main() {")
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\n  float rimK = 1.0 - abs(normalize(vNormal).z);\n  totalEmissiveRadiance += vec3(uEdge * rimK);",
+          [
+            "#include <emissivemap_fragment>",
+            "  float rimK = 1.0 - abs(normalize(vNormal).z);",
+            "  float band = exp(-pow((dot(vStarXY, vec2(0.8, 0.6)) - uSweep) / 9.0, 2.0));",
+            "  totalEmissiveRadiance += vec3(uEdge * rimK + uSheen * band * (1.0 - rimK));",
+          ].join("\n"),
         );
     };
     // point light close to the face: a soft specular streak on satin metal, no spotlight disc
@@ -452,10 +483,12 @@ export class BeltScene {
     const glint = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: glintTexture(), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, opacity: 0, rotation: 0.12 }),
     );
-    glint.scale.setScalar(26);
     glint.renderOrder = 10;
-    this.scene.add(glint);
-    return { edge, sweep, glint };
+    const glint2 = glint.clone();
+    glint2.material = glint.material.clone();
+    glint2.material.rotation = -0.2;
+    this.scene.add(glint, glint2);
+    return { edge, sheen, sweepAt, sweep, glint, glint2 };
   }
 
   /* ---------- state ---------- */
@@ -499,24 +532,61 @@ export class BeltScene {
     this.edgeLight.intensity = dark ? 2.6 : 0;
   }
 
+  /**
+   * FLIP: strap, cutouts, holes, tip and keeper turn 180° about the strap's long axis, passing
+   * edge-on at the midpoint. Fixed lights do the shading: the outgoing face darkens as it turns
+   * away, the painted edge catches a highlight edge-on, the incoming face brightens. The buckle
+   * lifts clear and tilts with the turn, then lands back exactly upright.
+   */
   private applySide(animate: boolean) {
     const target = this.side === "a" ? 0 : Math.PI;
-    const straps = [...this.groups.closed.straps, ...this.groups.flat.straps];
+    const turn = [...this.groups.closed.turn, ...this.groups.flat.turn];
+    const buckles = [this.groups.closed.root.userData.buckle, this.groups.flat.root.userData.buckle] as THREE.Group[];
+    for (const g of [...turn, ...buckles]) g.userData.z0 ??= g.position.z;
     if (!animate || this.reduced) {
       this.recut();
-      straps.forEach((s) => (s.rotation.x = target));
+      turn.forEach((g) => (g.rotation.x = target));
       this.invalidate();
       return;
     }
-    const from = straps[0].rotation.x;
+    const from = turn[0].rotation.x;
+    const edge = this.mats.edge;
+    edge.emissive.set(0xffffff);
     let cut = false;
-    this.run(520, (k) => {
-      if (!cut && k >= 0.5) {
-        cut = true;
-        this.recut(); // edge-on: the swap can't be seen
-      }
-      straps.forEach((s) => (s.rotation.x = from + (target - from) * easeInOut(k)));
-    });
+    this.flipping = true;
+    this.run(
+      FLIP_MS,
+      (k) => {
+        const t = k * FLIP_MS;
+        const e = easeInOut(clamp01(t / FLIP_TURN));
+        const s = Math.sin(Math.PI * e); // 0 flat, 1 edge-on
+        if (!cut && e >= 0.5) {
+          cut = true;
+          this.recut(); // edge-on: the swap can't be seen
+        }
+        // leather settle: a 0.6 mm landing dip after the turn, no bounce
+        const settle = t > FLIP_TURN ? Math.sin((Math.PI * (t - FLIP_TURN)) / FLIP_SETTLE) : 0;
+        for (const g of turn) {
+          g.rotation.x = from + (target - from) * e;
+          g.position.z = g.userData.z0 - 0.6 * settle;
+        }
+        // the swinging strap half reaches 17.5 mm toward the camera: lift the buckle clear of it
+        for (const b of buckles) {
+          b.position.z = b.userData.z0 + 19 * s;
+          b.rotation.x = -0.3 * s;
+        }
+        edge.emissiveIntensity = 0.2 * s ** 8; // edge catches light only near edge-on
+      },
+      () => {
+        for (const b of buckles) {
+          b.position.z = b.userData.z0;
+          b.rotation.x = 0;
+        }
+        edge.emissiveIntensity = 0;
+        this.flipping = false;
+        this.invalidate();
+      },
+    );
   }
 
   private frame() {
@@ -580,19 +650,25 @@ export class BeltScene {
   get isAnimating() {
     return this.anims.length > 0;
   }
+  /** True while a FLIP is turning: extra FLIP and colorway clicks are ignored. */
+  get isFlipping() {
+    return this.flipping;
+  }
 
   flash() {
     if (this.reduced || this.flashing) return;
     this.flashing = true;
-    const { edge, sweep, glint } = this.flashFx;
+    const { edge, sheen, sweepAt, sweep, glint, glint2 } = this.flashFx;
     const bg = this.groups[this.view].root.userData.buckle as THREE.Group;
     const b = bg.position;
     const front = b.z + (bg.userData.front as number);
     // champagne metal reflects far more than black: same visible effect on both
     const light = new THREE.Color(this.cw.hw).getHSL({ h: 0, s: 0, l: 0 }).l > 0.4;
-    const E = light ? 3 : 9;
-    const S = light ? 12000 : 50000;
-    glint.position.set(b.x, b.y + 36.5, front + 1);
+    const E = light ? 9 : 30; // edges near white at the peak
+    const H = light ? 0.45 : 1.1; // sheen band
+    const S = light ? 16000 : 70000; // point light: small lift on the leather around the buckle
+    glint.position.set(b.x, b.y + 36.5, front + 1); // top tip
+    glint2.position.set(b.x + 34.7, b.y + 11.3, front + 1); // right arm tip
     // fast in (60 ms), slower fade (500 ms)
     const IN = 60;
     const T = IN + 500;
@@ -602,16 +678,25 @@ export class BeltScene {
         const t = k * T;
         const env = t < IN ? t / IN : (1 - (t - IN) / 500) ** 2;
         edge.value = this.edgeRest + E * env;
+        sheen.value = H * env;
+        sweepAt.value = -45 + 90 * easeInOut(k); // glides lower-left to upper-right
         sweep.position.set(b.x - 60 + 120 * k, b.y + 25, front + 90);
         sweep.intensity = S * env;
-        const gl = t < IN ? t / IN : Math.max(0, 1 - (t - IN) / 320) ** 1.5;
-        glint.material.opacity = gl;
-        glint.scale.setScalar(26 * (0.75 + 0.25 * gl));
+        // short and sharp; the second, smaller glint trails by 25 ms
+        const pop = (t0: number) => (t0 < 0 ? 0 : t0 < IN ? t0 / IN : Math.max(0, 1 - (t0 - IN) / 260) ** 2);
+        const g1 = pop(t);
+        const g2 = pop(t - 25) * 0.8;
+        glint.material.opacity = g1;
+        glint.scale.setScalar(40 * (0.7 + 0.3 * g1));
+        glint2.material.opacity = g2;
+        glint2.scale.setScalar(24 * (0.7 + 0.3 * g2));
       },
       () => {
         edge.value = this.edgeRest;
+        sheen.value = 0;
         sweep.intensity = 0;
         glint.material.opacity = 0;
+        glint2.material.opacity = 0;
         this.flashing = false;
         this.invalidate();
       },
@@ -646,7 +731,8 @@ export class BeltScene {
     if (this.disposed) return;
     const live: Anim[] = [];
     for (const a of this.anims) {
-      const k = clamp01((now - a.start) / a.dur);
+      const el = this.debugHold === null ? now - a.start : Math.min(now - a.start, this.debugHold * this.slow);
+      const k = clamp01(el / a.dur);
       a.step(k);
       if (k < 1) live.push(a);
       else a.done?.();
