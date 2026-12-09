@@ -56,6 +56,7 @@ export const BeltStage = forwardRef<BeltStageHandle, Props>(function BeltStage(
         side: s,
         view: v,
         reducedMotion: mq.matches,
+        slow: Number(new URLSearchParams(window.location.search).get("slow")) || 1,
         preserveDrawingBuffer: new URLSearchParams(window.location.search).has("capture"),
         onFirstFrame: () => setReady(true),
       });

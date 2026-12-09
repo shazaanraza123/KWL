@@ -26,7 +26,8 @@ export const COLORWAYS: readonly Colorway[] = [
     b: { n: "RED", c: "#B2141B" },
     hw: "#191919",
     hwName: "MATTE BLACK",
-    edge: "#0A0A0A",
+    // dark grey, not black: lit by the edge light it outlines the strap and cutouts
+    edge: "#2A2A2A",
   },
   {
     id: "02",
@@ -49,9 +50,9 @@ export const COLORWAYS: readonly Colorway[] = [
   {
     id: "04",
     name: "BONE / YELLOW",
-    // from reference/v2/colorways/01_black_red_coils.jpg (right belt), scaled like 01's red
+    // bone from reference/v2/colorways/01_black_red_coils.jpg (right belt); yellow is mustard, not orange
     a: { n: "BONE", c: "#E8D4C5" },
-    b: { n: "YELLOW", c: "#E08400" },
+    b: { n: "YELLOW", c: "#D99414" },
     hw: "#191919",
     hwName: "MATTE BLACK",
     edge: "#141414",

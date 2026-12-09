@@ -31,7 +31,8 @@ export function PreLaunch() {
 
   return (
     <>
-      <main>
+      {/* Mouse clicks don't focus buttons, so no focus box after a click; Tab still focuses them. */}
+      <main onMouseDown={(e) => (e.target as HTMLElement).closest("button") && e.preventDefault()}>
         <button type="button" className="name" onClick={flash} aria-label="Flash. Take a flash photo of the buckle">
           FLASH
         </button>
